@@ -1,3 +1,6 @@
+const { getConfig } = require('../config/env');
+const config = getConfig();
+
 /**
  * Custom error handler middleware
  */
@@ -33,7 +36,7 @@ const errorHandler = (err, req, res, next) => {
 
     err.status = err.status || 'error';
 
-    if (process.env.NODE_ENV === 'development' || !process.env.NODE_ENV) {
+    if (config.nodeEnv !== 'production') {
         sendErrorDev(err, res);
     } else {
         let error = { ...err };

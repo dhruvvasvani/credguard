@@ -1,5 +1,5 @@
-const jwt = require('jsonwebtoken');
 const db = require('../config/db');
+const { verifyAccessToken } = require('../utils/jwt');
 
 /**
  * Middleware to protect routes by verifying JWT
@@ -7,21 +7,19 @@ const db = require('../config/db');
 const protect = async (req, res, next) => {
     let token;
 
-    // Check if token exists in httpOnly cookies or Authorization header
+    // Authentication tokens are accepted only from the httpOnly cookie.
     if (req.cookies && req.cookies.token) {
         token = req.cookies.token;
-    } else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-        token = req.headers.authorization.split(' ')[1];
     }
 
     if (token) {
         try {
             // Verify token
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const decoded = verifyAccessToken(token);
 
             // Get user from the token and attach to request object
             const [users] = await db.execute(
-                'SELECT id, name, email, phone, age, country, state, city, pincode, created_at FROM users WHERE id = ?',
+                'SELECT id, name, email, phone, age, country, state, city, pincode, avatar_url, created_at FROM users WHERE id = ?',
                 [decoded.id]
             );
 

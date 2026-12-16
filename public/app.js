@@ -7,16 +7,39 @@ document.addEventListener('DOMContentLoaded', () => {
     
     const loginForm = document.getElementById('loginForm');
     const registerForm = document.getElementById('registerForm');
+    const loginIdentifier = document.getElementById('loginIdentifier');
+    const loginIdentifierLabel = document.getElementById('loginIdentifierLabel');
+    const loginEmailMethod = document.getElementById('loginEmailMethod');
+    const loginPhoneMethod = document.getElementById('loginPhoneMethod');
     
     const loginError = document.getElementById('loginError');
     const regError = document.getElementById('regError');
-    
-    // Check if already logged in
-    const token = localStorage.getItem('token');
-    if (token) {
-        window.location.href = '/welcome.html';
-        return;
+
+    function setLoginMethod(method) {
+        const isPhone = method === 'phone';
+        loginIdentifier.type = isPhone ? 'tel' : 'email';
+        loginIdentifier.autocomplete = isPhone ? 'tel' : 'username';
+        loginIdentifier.inputMode = isPhone ? 'tel' : 'email';
+        loginIdentifierLabel.textContent = isPhone ? 'Phone number' : 'Email address';
+        loginIdentifier.value = '';
+        loginError.textContent = '';
+        loginEmailMethod.classList.toggle('active', !isPhone);
+        loginPhoneMethod.classList.toggle('active', isPhone);
+        loginEmailMethod.setAttribute('aria-pressed', String(!isPhone));
+        loginPhoneMethod.setAttribute('aria-pressed', String(isPhone));
     }
+
+    loginEmailMethod.addEventListener('click', () => setLoginMethod('email'));
+    loginPhoneMethod.addEventListener('click', () => setLoginMethod('phone'));
+
+    // Check the existing httpOnly-cookie session without exposing its token to JavaScript.
+    fetch('/api/profile', { credentials: 'same-origin' })
+        .then((response) => {
+            if (response.ok) {
+                window.location.href = '/welcome.html';
+            }
+        })
+        .catch((error) => console.error('Could not check existing session:', error));
 
     // Toggle logic
     showLoginBtn.addEventListener('click', () => {
@@ -38,7 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Login Form Submit
     loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const identifier = document.getElementById('loginIdentifier').value;
+        const identifier = loginIdentifier.value.trim();
         const password = document.getElementById('loginPassword').value;
         
         await handleAuth('/api/auth/login', { identifier, password }, loginError, 'loginSubmitBtn');
@@ -201,9 +224,18 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.disabled = true;
 
         try {
+            const csrfResponse = await fetch('/api/auth/csrf', { credentials: 'same-origin' });
+            const csrfResult = await csrfResponse.json();
+            if (!csrfResponse.ok) {
+                throw new Error(csrfResult.message || 'Could not start a secure session');
+            }
+
             const response = await fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfResult.csrfToken
+                },
                 credentials: 'same-origin',
                 body: JSON.stringify(data)
             });
@@ -218,7 +250,6 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             // Success - Redirect to Welcome Page
-            localStorage.setItem('token', result.token);
             window.location.href = '/welcome.html';
 
         } catch (err) {

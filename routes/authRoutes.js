@@ -1,10 +1,19 @@
 const express = require('express');
 const { body } = require('express-validator');
 const rateLimit = require('express-rate-limit');
-const { registerUser, loginUser, logoutUser } = require('../controllers/authController');
+const {
+    registerUser,
+    loginUser,
+    logoutUser,
+    refreshAccessToken
+} = require('../controllers/authController');
 const loginBruteForceLimiter = require('../middleware/loginBruteForceLimiter');
+const { issueCsrfToken } = require('../middleware/csrfMiddleware');
 
 const router = express.Router();
+
+// @route   GET /api/auth/csrf
+router.get('/csrf', issueCsrfToken);
 
 // Rule B4: Strict Rate limiting on sensitive auth endpoints (5 attempts per 15 minutes)
 const authLimiter = rateLimit({
@@ -52,6 +61,9 @@ router.post('/register', authLimiter, registerValidation, registerUser);
 
 // @route   POST /api/auth/login
 router.post('/login', authLimiter, loginBruteForceLimiter, loginValidation, loginUser);
+
+// @route   POST /api/auth/refresh
+router.post('/refresh', refreshAccessToken);
 
 // @route   POST /api/auth/logout
 router.post('/logout', logoutUser);

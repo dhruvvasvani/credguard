@@ -1,41 +1,66 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const db = require('../config/db');
+const { getConfig } = require('../config/env');
+const { signAccessToken } = require('../utils/jwt');
 const { validationResult } = require('express-validator');
+const config = getConfig();
 
-/**
- * Generate JWT Token
- * @param {number} id - User ID
- * @returns {string} JWT Token
- */
-const generateToken = (id) => {
-    return jwt.sign({ id }, process.env.JWT_SECRET, {
-        expiresIn: process.env.JWT_EXPIRES_IN || '15m',
+const hashRefreshToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const setAuthCookies = (res, accessToken, refreshToken) => {
+    res.cookie('token', accessToken, {
+        maxAge: config.jwtExpiresInMs,
+        httpOnly: true,
+        secure: config.isProduction,
+        sameSite: 'strict',
+        path: '/'
+    });
+    res.cookie('refreshToken', refreshToken, {
+        maxAge: config.refreshTokenExpiresInMs,
+        httpOnly: true,
+        secure: config.isProduction,
+        sameSite: 'strict',
+        path: '/api/auth'
     });
 };
 
-const sendTokenResponse = (user, statusCode, res, message) => {
-    const token = generateToken(user.id);
-
-    const options = {
-        expires: new Date(Date.now() + 15 * 60 * 1000), // 15 minutes
+const clearAuthCookies = (res) => {
+    res.clearCookie('token', {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict'
-    };
+        secure: config.isProduction,
+        sameSite: 'strict',
+        path: '/'
+    });
+    res.clearCookie('refreshToken', {
+        httpOnly: true,
+        secure: config.isProduction,
+        sameSite: 'strict',
+        path: '/api/auth'
+    });
+};
 
-    res.status(statusCode)
-       .cookie('token', token, options)
-       .json({
-           message,
-           user: {
-               id: user.id,
-               name: user.name,
-               email: user.email,
-               phone: user.phone
-           },
-           token
-       });
+const sendTokenResponse = async (user, statusCode, res, message) => {
+    const token = signAccessToken(user.id);
+    const refreshToken = crypto.randomBytes(32).toString('base64url');
+    const familyId = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + config.refreshTokenExpiresInMs);
+
+    await db.execute(
+        'INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at) VALUES (?, ?, ?, ?)',
+        [hashRefreshToken(refreshToken), familyId, user.id, expiresAt]
+    );
+
+    setAuthCookies(res, token, refreshToken);
+    res.status(statusCode).json({
+        message,
+        user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            phone: user.phone
+        }
+    });
 };
 
 /**
@@ -83,7 +108,12 @@ const registerUser = async (req, res, next) => {
 
         const newUserId = result.insertId;
 
-        sendTokenResponse({ id: newUserId, name, email, phone }, 201, res, 'User registered successfully');
+        await sendTokenResponse(
+            { id: newUserId, name, email, phone },
+            201,
+            res,
+            'User registered successfully'
+        );
     } catch (error) {
         next(error);
     }
@@ -123,7 +153,7 @@ const loginUser = async (req, res, next) => {
 
         if (isMatch) {
             if (req.loginSucceeded) req.loginSucceeded();
-            sendTokenResponse(user, 200, res, 'Login successful');
+            await sendTokenResponse(user, 200, res, 'Login successful');
         } else {
             if (req.loginFailed) req.loginFailed();
             res.status(401);
@@ -139,11 +169,126 @@ const loginUser = async (req, res, next) => {
  * @route   POST /api/auth/logout
  * @access  Public
  */
-const logoutUser = async (req, res) => {
-    res.cookie('token', 'none', {
-        expires: new Date(Date.now() + 10 * 1000),
+const refreshAccessToken = async (req, res, next) => {
+    const rawRefreshToken = req.cookies && req.cookies.refreshToken;
+    if (!rawRefreshToken) {
+        clearAuthCookies(res);
+        return res.status(401).json({ message: 'Not authorized, refresh token missing' });
+    }
+
+    let connection;
+    let transactionStarted = false;
+    try {
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+        transactionStarted = true;
+
+        const [tokens] = await connection.execute(
+            'SELECT id, family_id, user_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = ? FOR UPDATE',
+            [hashRefreshToken(rawRefreshToken)]
+        );
+
+        if (tokens.length === 0) {
+            await connection.rollback();
+            transactionStarted = false;
+            clearAuthCookies(res);
+            return res.status(401).json({ message: 'Not authorized, refresh token invalid' });
+        }
+
+        const refreshRecord = tokens[0];
+        if (refreshRecord.revoked_at) {
+            await connection.execute(
+                'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at IS NULL',
+                [refreshRecord.family_id]
+            );
+            await connection.commit();
+            transactionStarted = false;
+            clearAuthCookies(res);
+            return res.status(401).json({ message: 'Session revoked; please log in again' });
+        }
+
+        const expiresAt = new Date(refreshRecord.expires_at).getTime();
+        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+            await connection.execute(
+                'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?',
+                [refreshRecord.id]
+            );
+            await connection.commit();
+            transactionStarted = false;
+            clearAuthCookies(res);
+            return res.status(401).json({ message: 'Refresh token expired; please log in again' });
+        }
+
+        const [users] = await connection.execute(
+            'SELECT id, name, email, phone FROM users WHERE id = ?',
+            [refreshRecord.user_id]
+        );
+        if (users.length === 0) {
+            await connection.execute(
+                'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at IS NULL',
+                [refreshRecord.family_id]
+            );
+            await connection.commit();
+            transactionStarted = false;
+            clearAuthCookies(res);
+            return res.status(401).json({ message: 'Not authorized, user not found' });
+        }
+
+        const nextRefreshToken = crypto.randomBytes(32).toString('base64url');
+        const accessToken = signAccessToken(refreshRecord.user_id);
+        await connection.execute(
+            'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [refreshRecord.id]
+        );
+        await connection.execute(
+            'INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at) VALUES (?, ?, ?, ?)',
+            [
+                hashRefreshToken(nextRefreshToken),
+                refreshRecord.family_id,
+                refreshRecord.user_id,
+                new Date(Date.now() + config.refreshTokenExpiresInMs)
+            ]
+        );
+        await connection.commit();
+        transactionStarted = false;
+
+        setAuthCookies(res, accessToken, nextRefreshToken);
+        return res.json({ message: 'Session refreshed', user: users[0] });
+    } catch (error) {
+        if (connection && transactionStarted) {
+            try {
+                await connection.rollback();
+            } catch (rollbackError) {
+                return next(rollbackError);
+            }
+        }
+        return next(error);
+    } finally {
+        if (connection) {
+            connection.release();
+        }
+    }
+};
+
+const logoutUser = async (req, res, next) => {
+    try {
+        const rawRefreshToken = req.cookies && req.cookies.refreshToken;
+        if (rawRefreshToken) {
+            await db.execute(
+                'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE token_hash = ? AND revoked_at IS NULL',
+                [hashRefreshToken(rawRefreshToken)]
+            );
+        }
+
+        clearAuthCookies(res);
+    } catch (error) {
+        return next(error);
+    }
+    res.clearCookie('csrfToken', {
         httpOnly: true,
-        sameSite: 'strict'
+        secure: config.isProduction,
+        sameSite: 'strict',
+        path: '/'
     });
     res.json({ message: 'User logged out successfully' });
 };
@@ -151,5 +296,6 @@ const logoutUser = async (req, res) => {
 module.exports = {
     registerUser,
     loginUser,
-    logoutUser
+    logoutUser,
+    refreshAccessToken
 };

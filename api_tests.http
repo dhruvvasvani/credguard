@@ -1,6 +1,13 @@
+### Get a CSRF token before making state-changing requests
+# @name csrf
+GET http://localhost:5000/api/auth/csrf
+
+###
+
 ### Register a new user
 POST http://localhost:5000/api/auth/register
 Content-Type: application/json
+X-CSRF-Token: {{csrf.response.body.csrfToken}}
 
 {
   "name": "Vikram Singh",
@@ -15,6 +22,7 @@ Content-Type: application/json
 # @name login
 POST http://localhost:5000/api/auth/login
 Content-Type: application/json
+X-CSRF-Token: {{csrf.response.body.csrfToken}}
 
 {
   "identifier": "vikram@example.com",
@@ -23,21 +31,34 @@ Content-Type: application/json
 
 ###
 
+### Refresh access and rotate the refresh token
+POST http://localhost:5000/api/auth/refresh
+X-CSRF-Token: {{csrf.response.body.csrfToken}}
+
+###
+
 ### Get Profile
-# Extract the token from the login response
-@token = {{login.response.body.token}}
+# The REST Client cookie jar stores cookies from the CSRF token and login responses.
 
 GET http://localhost:5000/api/profile
-Authorization: Bearer {{token}}
 
 ###
 
 ### Update Profile
 PUT http://localhost:5000/api/profile
-Authorization: Bearer {{token}}
 Content-Type: application/json
+X-CSRF-Token: {{csrf.response.body.csrfToken}}
 
 {
-  "name": "Vikram Singh Updated",
-  "email": "vikram.updated@example.com"
+  "age": 30,
+  "country": "India",
+  "state": "Maharashtra",
+  "city": "Mumbai",
+  "pincode": "400001"
 }
+
+###
+
+### Logout
+POST http://localhost:5000/api/auth/logout
+X-CSRF-Token: {{csrf.response.body.csrfToken}}

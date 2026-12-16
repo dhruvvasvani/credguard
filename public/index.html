@@ -33,9 +33,17 @@
             <form id="loginForm" class="auth-form" autocomplete="on">
                 <h2 style="font-size: 1.3rem; margin-bottom: 5px;">Welcome Back</h2>
                 
+                <div class="login-method">
+                    <span id="loginMethodLabel">Sign in with</span>
+                    <div class="toggle-btns login-method-toggle" role="group" aria-labelledby="loginMethodLabel">
+                        <button class="toggle-btn active" id="loginEmailMethod" type="button" aria-pressed="true">Email</button>
+                        <button class="toggle-btn" id="loginPhoneMethod" type="button" aria-pressed="false">Phone</button>
+                    </div>
+                </div>
+
                 <div class="input-group">
-                    <input type="text" id="loginIdentifier" required placeholder=" " autocomplete="username">
-                    <label for="loginIdentifier">Email or Phone Number</label>
+                    <input type="email" id="loginIdentifier" required placeholder=" " autocomplete="username" inputmode="email">
+                    <label for="loginIdentifier" id="loginIdentifierLabel">Email address</label>
                 </div>
 
                 <div class="input-group">

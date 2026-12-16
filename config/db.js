@@ -1,45 +1,35 @@
 const mysql = require('mysql2/promise');
-const dotenv = require('dotenv');
-
-dotenv.config();
-
-const dbHost = process.env.DB_HOST || 'localhost';
-const dbPort = process.env.DB_PORT || 3306;
-const dbUser = process.env.DB_USER || 'root';
-const dbPassword = process.env.DB_PASSWORD || '';
-const dbName = process.env.DB_NAME || 'credguard';
+const { getConfig } = require('./env');
+const config = getConfig();
 
 // Create connection pool
 const pool = mysql.createPool({
-    host: dbHost,
-    port: dbPort,
-    user: dbUser,
-    password: dbPassword,
-    database: dbName,
+    host: config.dbHost,
+    port: config.dbPort,
+    user: config.dbUser,
+    password: config.dbPassword,
+    database: config.dbName,
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0
 });
 
-// Self-initializing function to setup DB and tables
-(async () => {
+const ready = (async () => {
+    const rootConn = await mysql.createConnection({
+        host: config.dbHost,
+        port: config.dbPort,
+        user: config.dbUser,
+        password: config.dbPassword
+    });
     try {
-        // Step 1: Ensure database exists
-        const rootConn = await mysql.createConnection({
-            host: dbHost,
-            port: dbPort,
-            user: dbUser,
-            password: dbPassword
-        });
-        await rootConn.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\`;`);
+        await rootConn.query(`CREATE DATABASE IF NOT EXISTS \`${config.dbName}\`;`);
+    } finally {
         await rootConn.end();
+    }
 
-        // Step 2: Test pool connection & create users table
-        const connection = await pool.getConnection();
-        console.log(`[SUCCESS] MySQL Database connected successfully (${dbName})`);
-
-        // Ensure we don't drop the table on every restart
-        // await connection.execute(`DROP TABLE IF EXISTS users`);
+    const connection = await pool.getConnection();
+    try {
+        console.log(`[SUCCESS] MySQL Database connected successfully (${config.dbName})`);
         await connection.execute(`
             CREATE TABLE IF NOT EXISTS users (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -52,16 +42,40 @@ const pool = mysql.createPool({
                 state VARCHAR(50) NULL,
                 city VARCHAR(50) NULL,
                 pincode VARCHAR(10) NULL,
+                avatar_url VARCHAR(255) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         `);
-        console.log('[SUCCESS] Users table is ready.');
+        const [avatarColumn] = await connection.execute(
+            "SHOW COLUMNS FROM users LIKE 'avatar_url'"
+        );
+        if (avatarColumn.length === 0) {
+            await connection.execute(
+                'ALTER TABLE users ADD COLUMN avatar_url VARCHAR(255) NULL'
+            );
+        }
+        await connection.execute(`
+            CREATE TABLE IF NOT EXISTS refresh_tokens (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                token_hash CHAR(64) NOT NULL UNIQUE,
+                family_id CHAR(36) NOT NULL,
+                user_id INT NOT NULL,
+                expires_at DATETIME NOT NULL,
+                revoked_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_refresh_tokens_family (family_id),
+                INDEX idx_refresh_tokens_user (user_id),
+                CONSTRAINT fk_refresh_tokens_user
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        `);
+        console.log('[SUCCESS] Users and refresh token tables are ready.');
+    } finally {
         connection.release();
-    } catch (err) {
-        console.error('[ERROR] MySQL Database connection failed:', err.message);
-        console.error('Make sure your local MySQL server is running and your .env DB_PASSWORD is correct.');
     }
 })();
+
+pool.ready = ready;
 
 module.exports = pool;
 

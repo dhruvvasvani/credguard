@@ -1,7 +1,8 @@
+const { getConfig } = require('./config/env');
+const config = getConfig();
 const express = require('express');
 const path = require('path');
 const cors = require('cors');
-const dotenv = require('dotenv');
 const helmet = require('helmet');
 const xss = require('xss-clean');
 const hpp = require('hpp');
@@ -9,9 +10,8 @@ const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
 const { errorHandler } = require('./middleware/errorMiddleware');
-
-// Load env vars
-dotenv.config();
+const { csrfProtection } = require('./middleware/csrfMiddleware');
+const db = require('./config/db');
 
 // Handle uncaught exceptions gracefully
 process.on('uncaughtException', (err) => {
@@ -32,7 +32,7 @@ app.use(helmet({
 }));
 
 // Development logging
-if (process.env.NODE_ENV === 'development' || !process.env.NODE_ENV) {
+if (config.nodeEnv === 'development') {
     app.use(morgan('dev'));
 }
 
@@ -48,7 +48,7 @@ app.use(hpp());
 
 // Enable CORS - Restrict this to YOUR frontend domains
 const corsOptions = {
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+    origin: config.frontendUrl,
     credentials: true,
     optionsSuccessStatus: 200
 };
@@ -62,6 +62,7 @@ const limiter = rateLimit({
 });
 // Apply the rate limiting middleware to all requests
 app.use('/api/', limiter);
+app.use('/api/', csrfProtection);
 
 // Routes
 app.use('/api/auth', require('./routes/authRoutes'));
@@ -79,17 +80,23 @@ app.all('*', (req, res, next) => {
 // Custom Error Handler Middleware
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 5000;
-
-const server = app.listen(PORT, () => {
-    console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+let server;
+db.ready.then(() => {
+    server = app.listen(config.port, () => {
+        console.log(`Server running in ${config.nodeEnv} mode on port ${config.port}`);
+    });
+}).catch((error) => {
+    console.error('[ERROR] Server startup failed:', error.message);
+    process.exit(1);
 });
 
 // Handle unhandled promise rejections gracefully
 process.on('unhandledRejection', (err) => {
     console.error('UNHANDLED REJECTION! Shutting down...');
     console.error(err.name, err.message);
-    server.close(() => {
+    if (!server) {
         process.exit(1);
-    });
+        return;
+    }
+    server.close(() => process.exit(1));
 });

@@ -1,9 +1,25 @@
 const express = require('express');
 const { body } = require('express-validator');
-const { getUserProfile, updateUserProfile } = require('../controllers/profileController');
+const rateLimit = require('express-rate-limit');
+const {
+    getUserProfile,
+    updateUserProfile,
+    getProfileAvatar,
+    uploadProfileAvatar
+} = require('../controllers/profileController');
 const { protect } = require('../middleware/authMiddleware');
+const { parseProfilePhoto } = require('../middleware/profilePhotoUpload');
 
 const router = express.Router();
+
+const avatarUploadLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    keyGenerator: (req) => `user:${req.user.id}`,
+    message: { message: 'Upload limit reached. Try again in an hour.' },
+    standardHeaders: true,
+    legacyHeaders: false
+});
 
 // Validation rules for optional profile update
 const updateProfileValidation = [
@@ -16,6 +32,12 @@ const updateProfileValidation = [
 
 // Protect all routes below this middleware
 router.use(protect);
+
+// @route   GET /api/profile/avatar
+router.get('/avatar', getProfileAvatar);
+
+// @route   POST /api/profile/avatar
+router.post('/avatar', avatarUploadLimiter, parseProfilePhoto, uploadProfileAvatar);
 
 // @route   GET /api/profile
 router.get('/', getUserProfile);

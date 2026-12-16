@@ -143,6 +143,19 @@ body {
     box-shadow: 0 2px 12px rgba(37, 99, 235, 0.18);
 }
 
+.login-method {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+.login-method-toggle {
+    margin-bottom: 0;
+}
+
 /* Forms */
 .auth-form {
     display: flex;
@@ -369,6 +382,76 @@ body {
     border-top: 1.5px solid rgba(37, 99, 235, 0.12);
     padding-top: 20px;
     margin-top: 10px;
+}
+
+.profile-photo-form {
+    margin-bottom: 28px;
+}
+
+.profile-photo-form label {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+#avatarInput {
+    width: 100%;
+    color: var(--text-muted);
+}
+
+.avatar-crop-editor {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+}
+
+.crop-help {
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    text-align: center;
+}
+
+#avatarCropCanvas {
+    width: min(100%, 320px);
+    aspect-ratio: 1;
+    border: 2px solid rgba(41, 121, 255, 0.35);
+    border-radius: 14px;
+    background: rgba(37, 99, 235, 0.06);
+    cursor: grab;
+    touch-action: none;
+}
+
+#avatarCropCanvas:active {
+    cursor: grabbing;
+}
+
+#avatarZoom {
+    width: min(100%, 320px);
+    accent-color: var(--primary);
+}
+
+.avatar-crop-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    width: 100%;
+}
+
+.avatar-crop-actions .btn-primary {
+    min-height: 44px;
+    padding: 10px;
+    font-size: 0.9rem;
+}
+
+.profile-photo-preview {
+    width: 120px;
+    height: 120px;
+    align-self: center;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid rgba(41, 121, 255, 0.35);
 }
 
 /* Success message */

@@ -25,6 +25,42 @@
 
             <!-- Optional Profile Section -->
             <div id="profileSection">
+                <form id="avatarForm" class="auth-form profile-photo-form">
+                    <h4>Profile photo</h4>
+                    <img id="avatarPreview" class="profile-photo-preview hidden" alt="Profile photo preview">
+                    <label for="avatarInput">Choose a JPG or PNG image (max 5 MB)</label>
+                    <input
+                        type="file"
+                        id="avatarInput"
+                        accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                        required
+                    >
+                    <div id="avatarCropEditor" class="avatar-crop-editor hidden">
+                        <p id="avatarCropHelp" class="crop-help">Drag the image to position it. Use the slider to zoom.</p>
+                        <canvas
+                            id="avatarCropCanvas"
+                            width="512"
+                            height="512"
+                            tabindex="0"
+                            role="img"
+                            aria-label="Square crop area. Drag to position the photo, or use the arrow keys."
+                            aria-describedby="avatarCropHelp"
+                        ></canvas>
+                        <label for="avatarZoom">Zoom</label>
+                        <input id="avatarZoom" type="range" min="1" max="3" step="0.01" value="1">
+                        <div class="avatar-crop-actions">
+                            <button type="button" id="avatarCancelCropBtn" class="btn-outline">Cancel</button>
+                            <button type="button" id="avatarApplyCropBtn" class="btn-primary">Use this crop</button>
+                        </div>
+                    </div>
+                    <div class="error-msg" id="avatarError"></div>
+                    <div class="success-msg" id="avatarSuccess"></div>
+                    <button type="submit" class="btn-primary" id="avatarSubmitBtn">
+                        <span class="btn-text">Upload Photo</span>
+                        <span class="loader hidden"></span>
+                    </button>
+                </form>
+
                 <h4 style="color: var(--text-muted); margin-bottom: 15px; font-weight: 400;">Complete Your Profile (Optional)</h4>
                 <form id="profileForm" class="auth-form" style="gap: 14px;">
                     <div class="input-group">

@@ -1,5 +1,15 @@
+const crypto = require('crypto');
+const fs = require('fs').promises;
+const path = require('path');
 const db = require('../config/db');
 const { validationResult } = require('express-validator');
+const { InvalidProfileImageError, sanitizeProfileImage } = require('../utils/profileImage');
+
+const avatarDirectory = path.join(__dirname, '..', 'uploads', 'avatars');
+const getStoredAvatarFilename = (avatarUrl) => {
+    const match = /^uploads\/avatars\/([0-9a-f]{32}\.(jpg|png))$/i.exec(avatarUrl || '');
+    return match ? match[1] : null;
+};
 
 /**
  * @desc    Get user profile
@@ -25,6 +35,7 @@ const getUserProfile = async (req, res, next) => {
                 state: req.user.state,
                 city: req.user.city,
                 pincode: req.user.pincode,
+                photoUrl: req.user.avatar_url ? '/api/profile/avatar' : null,
                 created_at: req.user.created_at
             }
         });
@@ -71,7 +82,94 @@ const updateUserProfile = async (req, res, next) => {
     }
 };
 
+const getProfileAvatar = async (req, res, next) => {
+    try {
+        const filename = getStoredAvatarFilename(req.user.avatar_url);
+        if (!filename) {
+            return res.status(404).json({ message: 'Profile avatar not found' });
+        }
+
+        const image = await fs.readFile(path.join(avatarDirectory, filename));
+        const mimeType = filename.endsWith('.png') ? 'image/png' : 'image/jpeg';
+        return res
+            .type(mimeType)
+            .set('Cache-Control', 'private, no-store')
+            .set('Content-Disposition', 'inline')
+            .set('X-Content-Type-Options', 'nosniff')
+            .send(image);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return res.status(404).json({ message: 'Profile avatar not found' });
+        }
+        return next(error);
+    }
+};
+
+const uploadProfileAvatar = async (req, res, next) => {
+    if (!req.file) {
+        return res.status(400).json({ message: 'Choose a JPG, JPEG, or PNG avatar to upload' });
+    }
+
+    let sanitizedImage;
+    try {
+        sanitizedImage = await sanitizeProfileImage(
+            req.file.buffer,
+            req.file.mimetype,
+            req.file.originalname
+        );
+    } catch (error) {
+        if (error instanceof InvalidProfileImageError) {
+            return res.status(400).json({ message: error.message });
+        }
+        return next(error);
+    }
+
+    const filename = `${crypto.randomBytes(16).toString('hex')}.${sanitizedImage.extension}`;
+    const filepath = path.join(avatarDirectory, filename);
+    const avatarUrl = path.posix.join('uploads', 'avatars', filename);
+    try {
+        await fs.mkdir(avatarDirectory, { recursive: true });
+        await fs.writeFile(filepath, sanitizedImage.buffer, { flag: 'wx' });
+
+        try {
+            await db.execute(
+                'UPDATE users SET avatar_url = ? WHERE id = ?',
+                [avatarUrl, req.user.id]
+            );
+        } catch (error) {
+            try {
+                await fs.unlink(filepath);
+            } catch (cleanupError) {
+                if (cleanupError.code !== 'ENOENT') {
+                    console.error('Failed to remove an unregistered avatar:', cleanupError.message);
+                }
+            }
+            throw error;
+        }
+
+        const oldFilename = getStoredAvatarFilename(req.user.avatar_url);
+        if (oldFilename) {
+            try {
+                await fs.unlink(path.join(avatarDirectory, oldFilename));
+            } catch (error) {
+                if (error.code !== 'ENOENT') {
+                    console.error('Failed to remove a replaced avatar:', error.message);
+                }
+            }
+        }
+
+        return res.json({
+            message: 'Profile avatar updated successfully',
+            data: { photoUrl: '/api/profile/avatar' }
+        });
+    } catch (error) {
+        return next(error);
+    }
+};
+
 module.exports = {
     getUserProfile,
-    updateUserProfile
+    updateUserProfile,
+    getProfileAvatar,
+    uploadProfileAvatar
 };
